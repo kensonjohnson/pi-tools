@@ -147,7 +147,98 @@ test("handoff resumes only on explicit UI-origin input, remains owner-scoped and
     /awaiting human/,
   );
   const input = handlers.get("input")!;
-  const text = `browser-resume ${first.sessionId} ${pending.handoffId}`;
+  for (const text of [
+    "I'm not done signing in.",
+    "Please tell me when you're done signing in.",
+    "What can you do?",
+  ]) {
+    assert.equal(
+      (await input({ source: "interactive", text }, ctx())).action,
+      "continue",
+    );
+    assert.equal(
+      sessions.handoffStatus(first.sessionId, "owner").status,
+      "awaiting_human",
+    );
+  }
+  for (const [source, context] of [
+    ["extension", ctx()],
+    ["interactive", ctx("owner", "json", false)],
+    ["rpc", ctx("foreign", "rpc")],
+  ] as const) {
+    assert.equal(
+      (await input({ source, text: "I'm done signing in." }, context)).action,
+      "continue",
+    );
+    assert.equal(
+      sessions.handoffStatus(first.sessionId, "owner").status,
+      "awaiting_human",
+    );
+  }
+  assert.equal(
+    (
+      await input(
+        { source: "interactive", text: "I'm done signing in." },
+        ctx(),
+      )
+    ).action,
+    "continue",
+  );
+  assert.equal(
+    sessions.handoffStatus(first.sessionId, "owner").status,
+    "active",
+  );
+  await call({ ...first, action: "pause" });
+  assert.equal(
+    (
+      await input(
+        { source: "rpc", text: "You can take over now." },
+        ctx("owner", "rpc"),
+      )
+    ).action,
+    "continue",
+  );
+  assert.equal(
+    sessions.handoffStatus(first.sessionId, "owner").status,
+    "active",
+  );
+  const firstPending = JSON.parse(
+    (await call({ ...first, action: "pause" })).content[0].text,
+  );
+  const otherPending = JSON.parse(
+    (await call({ ...other, action: "pause" })).content[0].text,
+  );
+  const noticeCount = notices.length;
+  assert.equal(
+    (
+      await input(
+        { source: "interactive", text: "I'm done signing in." },
+        ctx(),
+      )
+    ).action,
+    "continue",
+  );
+  assert.equal(
+    sessions.handoffStatus(first.sessionId, "owner").status,
+    "awaiting_human",
+  );
+  assert.equal(
+    sessions.handoffStatus(other.sessionId, "owner").status,
+    "awaiting_human",
+  );
+  assert.match(notices[noticeCount], /More than one browser handoff is paused/);
+  await input(
+    {
+      source: "interactive",
+      text: `browser-resume ${other.sessionId} ${otherPending.handoffId}`,
+    },
+    ctx(),
+  );
+  assert.equal(
+    sessions.handoffStatus(other.sessionId, "owner").status,
+    "active",
+  );
+  const text = `browser-resume ${first.sessionId} ${firstPending.handoffId}`;
   assert.equal(
     (await input({ source: "extension", text }, ctx())).action,
     "continue",

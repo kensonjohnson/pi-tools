@@ -77,6 +77,7 @@ test(
             )
         ).content[0].text,
       );
+      assert.match(handoff.instructions, /reply in chat/);
       const page = browser.contexts()[0].pages()[0];
       await page.locator("#code").fill("123456");
       await page.getByRole("button", { name: "Sign in" }).click();
@@ -91,7 +92,7 @@ test(
       await handlers.get("input")!(
         {
           source: "interactive",
-          text: `browser-resume ${target.sessionId} ${handoff.handoffId}`,
+          text: "I'm done signing in.",
         },
         ctx,
       );

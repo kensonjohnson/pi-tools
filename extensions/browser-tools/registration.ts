@@ -34,6 +34,22 @@ import {
   resolveUploadLimits,
 } from "./settings.ts";
 
+function isHandoffReply(text: string) {
+  const reply = text.replaceAll("’", "'").replace(/[.!]+$/, "");
+  const done =
+    /^(?:(?:(?:i'm|i am) )?(?:done|finished)|i(?:'ve| have)? (?:finished|completed))(?: (?:signing in|logging in|(?:with )?the (?:manual|browser) (?:step|task)))?$/i;
+  const signedIn =
+    /^(?:i(?:'ve| have|'m| am)? (?:signed|logged) in|(?:sign-in|login) (?:is )?(?:done|complete))$/i;
+  const takeOver =
+    /^(?:(?:you can|please) )?(?:take (?:over|back control)(?: of the browser)?|resume (?:the browser|browser control))(?: now)?$/i;
+  const [first, next, ...rest] = reply.split(/,\s*/);
+  return (
+    (next === undefined && takeOver.test(first)) ||
+    ((done.test(first) || signedIn.test(first)) &&
+      (next === undefined || (!rest.length && takeOver.test(next))))
+  );
+}
+
 /** Register the managed browser toolkit for one Pi extension runtime. */
 export function createManagedBrowserExtension(
   realPi: ExtensionAPI,
@@ -911,7 +927,7 @@ export function createManagedBrowserExtension(
     name: "browser_handoff",
     label: "Browser human handoff",
     description:
-      "Pause an owned visible session for human login or request a visible restart of a headless named-profile session. A restart requires separate explicit interactive or RPC user consent and may lose unsaved forms, open tabs, and in-memory state; old IDs expire and no actions are replayed. Active downloads and unexported native recovery bytes block restart; wait or export before retrying. After restart, the new session awaits separate human login confirmation. Diagnostics and download capture are suspended during handoff.",
+      "Pause an owned visible session for a human step, or request a visible restart of a headless named-profile session. For a single pending handoff, ask the user to reply in chat when done, for example 'You can take over now.' No command or IDs are needed. A restart requires separate explicit interactive or RPC user consent and may lose unsaved forms, open tabs, and in-memory state; old IDs expire and no actions are replayed. Active downloads and unexported native recovery bytes block restart; wait or export before retrying. The new session still awaits human confirmation. Diagnostics and download capture are suspended during handoff.",
     parameters: Type.Object({
       ...targetParameters,
       action: Type.Union([
@@ -1577,33 +1593,32 @@ export function createManagedBrowserExtension(
         return { action: "handled" };
       }
     }
-    const match = /^browser-resume ([^\s]{1,256}) ([a-f0-9-]{36})$/.exec(
-      event.text.trim(),
-    );
-    if (!match) return { action: "continue" };
+    const text = event.text.trim();
+    const match = /^browser-resume ([^\s]{1,256}) ([a-f0-9-]{36})$/.exec(text);
+    if (!match && !isHandoffReply(text)) return { action: "continue" };
     try {
       const owner = ctx.sessionManager?.getSessionId() ?? runtime.owner;
-      const resumed = runtime.sessions.confirmHandoff(
-        match[1],
-        match[2],
-        owner,
-      );
-      try {
-        ctx.ui.notify(
-          `Browser session ${match[1]} resumed after your confirmation.${resumed.diagnosticsGap ? ` ${resumed.diagnosticsGap}` : ""}${resumed.downloadGap ? ` Agent download capture remains suspended; ${resumed.downloadGap.ignored} download event(s) were ignored by confirmation.` : ""}`,
-          "info",
-        );
-      } catch {
-        /* Status remains available through browser_handoff. */
+      const resumed = match
+        ? runtime.sessions.confirmHandoff(match[1], match[2], owner)
+        : runtime.sessions.confirmOnlyHandoff(owner);
+      if (resumed) {
+        try {
+          ctx.ui.notify(
+            `Browser session ${resumed.target.sessionId} resumed after your confirmation.${resumed.diagnosticsGap ? ` ${resumed.diagnosticsGap}` : ""}${resumed.downloadGap ? ` Agent download capture remains suspended; ${resumed.downloadGap.ignored} download event(s) were ignored by confirmation.` : ""}`,
+            "info",
+          );
+        } catch {
+          /* Status remains available through browser_handoff. */
+        }
       }
-      return { action: "continue" };
     } catch (error) {
       ctx.ui.notify(
         `Browser handoff remains paused: ${String(error).slice(0, 300)}`,
         "error",
       );
-      return { action: "handled" };
+      if (match) return { action: "handled" };
     }
+    return { action: "continue" };
   });
   pi.on("session_start", async (_event, ctx) => {
     const currentVersion = ++version;

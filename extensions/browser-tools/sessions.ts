@@ -36,6 +36,8 @@ import {
   validateAttachmentEndpoint,
 } from "./attachment-endpoint.ts";
 
+const HANDOFF_INSTRUCTIONS = `When you finish the step in the visible browser, reply in chat with "I'm done" or "You can take over now." No command or IDs are needed for a single pending handoff.`;
+
 function presentedPageUrl(value: string): string {
   try {
     const parsed = new URL(value);
@@ -1699,7 +1701,7 @@ export class ManagedSessions {
         status: "awaiting_human",
         target,
         handoffId,
-        instructions: `After completing the step in the visible browser, send exactly: browser-resume ${target.sessionId} ${handoffId}`,
+        instructions: HANDOFF_INSTRUCTIONS,
         note: "Named profile lease remained held throughout restart. Old IDs were invalidated; the agent did not replay prior navigation or actions. Chromium or sites may independently restore or perform work. Transient state may be lost. Diagnostics and agent download capture remain suspended during handoff.",
       };
     } catch (error) {
@@ -1780,7 +1782,7 @@ export class ManagedSessions {
       target: resolved,
       status: "awaiting_human",
       handoffId: id,
-      instructions: `After completing the step in this browser tab, send exactly: browser-resume ${resolved.sessionId} ${id}`,
+      instructions: HANDOFF_INSTRUCTIONS,
       ...(session.handoff.downloads
         ? { priorDownloads: session.handoff.downloads }
         : {}),
@@ -1816,7 +1818,7 @@ export class ManagedSessions {
         ...(pending && restart.target
           ? {
               handoffId: restart.handoffId,
-              instructions: `After completing the step in the visible browser, send exactly: browser-resume ${restart.target.sessionId} ${restart.handoffId}`,
+              instructions: HANDOFF_INSTRUCTIONS,
             }
           : {}),
         ...(restart.message ? { note: restart.message } : {}),
@@ -1850,6 +1852,7 @@ export class ManagedSessions {
       handoffId: handoff.id,
       status: "awaiting_human",
       targetLost: handoff.targetLost,
+      ...(handoff.targetLost ? {} : { instructions: HANDOFF_INSTRUCTIONS }),
       ...(handoff.downloads ? { priorDownloads: handoff.downloads } : {}),
       note: handoff.targetLost
         ? "The handoff tab closed. The session remains paused; stop it rather than resuming an unrelated tab."
@@ -1857,6 +1860,20 @@ export class ManagedSessions {
           ? "Awaiting explicit user confirmation. Agent download capture is suspended; prior downloads may still publish. Finish human downloads before confirming."
           : "Awaiting explicit user confirmation.",
     };
+  }
+
+  confirmOnlyHandoff(owner: string) {
+    this.check();
+    const pending = [...this.sessions.values()].filter(
+      (session) => session.artifactOwner === owner && session.handoff,
+    );
+    if (pending.length > 1)
+      throw new Error(
+        "More than one browser handoff is paused. Use browser-resume <sessionId> <handoffId> to confirm the intended session.",
+      );
+    const handoff = pending[0]?.handoff;
+    if (handoff)
+      return this.confirmHandoff(handoff.target.sessionId, handoff.id, owner);
   }
 
   confirmHandoff(sessionId: string, handoffId: string, owner: string) {
