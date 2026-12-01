@@ -34,7 +34,7 @@ class Browser extends EventEmitter {
   }
 }
 
-test("handoff resumes only on explicit UI-origin input, remains owner-scoped and pauses one session", async () => {
+test("handoff resumes through an agent action after user input, remains owner-scoped and pauses one session", async () => {
   const browsers: Browser[] = [];
   const sessions = new ManagedSessions({
     launch: async () => {
@@ -147,6 +147,13 @@ test("handoff resumes only on explicit UI-origin input, remains owner-scoped and
     /awaiting human/,
   );
   const input = handlers.get("input")!;
+  const deliver = (text: string, context = ctx()) =>
+    handlers.get("message_start")!(
+      { message: { role: "user", content: [{ type: "text", text }] } },
+      context,
+    );
+  const resume = { action: "resume" };
+  const noReply = /No current user reply/;
   for (const text of [
     "I'm not done signing in.",
     "Please tell me when you're done signing in.",
@@ -156,68 +163,76 @@ test("handoff resumes only on explicit UI-origin input, remains owner-scoped and
       (await input({ source: "interactive", text }, ctx())).action,
       "continue",
     );
+    await deliver(text);
     assert.equal(
       sessions.handoffStatus(first.sessionId, "owner").status,
       "awaiting_human",
     );
+    await handlers.get("agent_settled")!({}, ctx());
   }
   for (const [source, context] of [
     ["extension", ctx()],
     ["interactive", ctx("owner", "json", false)],
     ["rpc", ctx("foreign", "rpc")],
   ] as const) {
-    assert.equal(
-      (await input({ source, text: "I'm done signing in." }, context)).action,
-      "continue",
-    );
-    assert.equal(
-      sessions.handoffStatus(first.sessionId, "owner").status,
-      "awaiting_human",
-    );
+    const text = "I'm done signing in.";
+    assert.equal((await input({ source, text }, context)).action, "continue");
+    await deliver(text, context);
+    await assert.rejects(call(resume), noReply);
   }
+  const reply =
+    "I entered the security code and the account dashboard is visible now. Please carry on with the original task, but leave my profile settings alone.";
+  await assert.rejects(call(resume), noReply);
   assert.equal(
-    (
-      await input(
-        { source: "interactive", text: "I'm done signing in." },
-        ctx(),
-      )
-    ).action,
+    (await input({ source: "interactive", text: reply }, ctx())).action,
     "continue",
   );
   assert.equal(
     sessions.handoffStatus(first.sessionId, "owner").status,
+    "awaiting_human",
+  );
+  await assert.rejects(call(resume), noReply);
+  await deliver(reply);
+  await assert.rejects(call(resume, ctx("foreign")), noReply);
+  await call(resume);
+  assert.equal(
+    sessions.handoffStatus(first.sessionId, "owner").status,
     "active",
   );
+
   await call({ ...first, action: "pause" });
+  await assert.rejects(call({ ...first, action: "resume" }));
+  await handlers.get("agent_settled")!({}, ctx());
+  await assert.rejects(call({ ...first, action: "resume" }));
+  const rpcReply =
+    "The verification screen is gone and I can see the signed-in page. Go ahead and finish checking the order for me.";
   assert.equal(
-    (
-      await input(
-        { source: "rpc", text: "You can take over now." },
-        ctx("owner", "rpc"),
-      )
-    ).action,
+    (await input({ source: "rpc", text: rpcReply }, ctx("owner", "rpc")))
+      .action,
     "continue",
   );
   assert.equal(
     sessions.handoffStatus(first.sessionId, "owner").status,
+    "awaiting_human",
+  );
+  await deliver(rpcReply, ctx("owner", "rpc"));
+  await call({ ...first, action: "resume" }, ctx("owner", "rpc"));
+  assert.equal(
+    sessions.handoffStatus(first.sessionId, "owner").status,
     "active",
   );
+
   const firstPending = JSON.parse(
     (await call({ ...first, action: "pause" })).content[0].text,
   );
-  const otherPending = JSON.parse(
-    (await call({ ...other, action: "pause" })).content[0].text,
-  );
-  const noticeCount = notices.length;
+  await call({ ...other, action: "pause" });
+  const multipleReply =
+    "I finished the steps in both browser windows. Please continue with the second one first.";
   assert.equal(
-    (
-      await input(
-        { source: "interactive", text: "I'm done signing in." },
-        ctx(),
-      )
-    ).action,
+    (await input({ source: "interactive", text: multipleReply }, ctx())).action,
     "continue",
   );
+  await deliver(multipleReply);
   assert.equal(
     sessions.handoffStatus(first.sessionId, "owner").status,
     "awaiting_human",
@@ -226,18 +241,14 @@ test("handoff resumes only on explicit UI-origin input, remains owner-scoped and
     sessions.handoffStatus(other.sessionId, "owner").status,
     "awaiting_human",
   );
-  assert.match(notices[noticeCount], /More than one browser handoff is paused/);
-  await input(
-    {
-      source: "interactive",
-      text: `browser-resume ${other.sessionId} ${otherPending.handoffId}`,
-    },
-    ctx(),
-  );
+  await assert.rejects(call(resume), /More than one browser handoff/);
+  await call({ sessionId: other.sessionId, action: "resume" });
   assert.equal(
     sessions.handoffStatus(other.sessionId, "owner").status,
     "active",
   );
+  await handlers.get("agent_settled")!({}, ctx());
+  await assert.rejects(call({ sessionId: first.sessionId, action: "resume" }));
   const text = `browser-resume ${first.sessionId} ${firstPending.handoffId}`;
   assert.equal(
     (await input({ source: "extension", text }, ctx())).action,

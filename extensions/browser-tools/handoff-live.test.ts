@@ -6,7 +6,7 @@ import { ManagedSessions } from "./sessions.ts";
 import { createManagedBrowserExtension } from "./registration.ts";
 
 test(
-  "visible login handoff stays paused through page changes until user input",
+  "visible login handoff stays paused until the agent resumes after user input",
   {
     skip:
       process.env.BROWSER_HEADED !== "1" ||
@@ -77,7 +77,7 @@ test(
             )
         ).content[0].text,
       );
-      assert.match(handoff.instructions, /reply in chat/);
+      assert.match(handoff.instructions, /Use your own words/);
       const page = browser.contexts()[0].pages()[0];
       await page.locator("#code").fill("123456");
       await page.getByRole("button", { name: "Sign in" }).click();
@@ -89,13 +89,26 @@ test(
         sessions.content(target, undefined, "owner"),
         /awaiting human/,
       );
-      await handlers.get("input")!(
-        {
-          source: "interactive",
-          text: "I'm done signing in.",
-        },
+      const reply =
+        "The sign-in button worked and the page has moved on. Please continue with the task I gave you.";
+      await handlers.get("input")!({ source: "interactive", text: reply }, ctx);
+      assert.equal(
+        sessions.handoffStatus(target.sessionId, "owner").status,
+        "awaiting_human",
+      );
+      await handlers.get("message_start")!(
+        { message: { role: "user", content: [{ type: "text", text: reply }] } },
         ctx,
       );
+      await tools
+        .get("browser_handoff")
+        .execute(
+          "id",
+          { ...target, action: "resume" },
+          undefined,
+          undefined,
+          ctx,
+        );
       const content = await sessions.content(target, undefined, "owner");
       assert.match(content.html, /data-done="yes"/);
     } finally {

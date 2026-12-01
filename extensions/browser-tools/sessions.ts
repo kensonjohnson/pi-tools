@@ -36,7 +36,8 @@ import {
   validateAttachmentEndpoint,
 } from "./attachment-endpoint.ts";
 
-const HANDOFF_INSTRUCTIONS = `When you finish the step in the visible browser, reply in chat with "I'm done" or "You can take over now." No command or IDs are needed for a single pending handoff.`;
+const HANDOFF_INSTRUCTIONS =
+  "When you finish the step in the visible browser, tell the agent in chat. Use your own words; no command or IDs are needed.";
 
 function presentedPageUrl(value: string): string {
   try {
@@ -1862,18 +1863,14 @@ export class ManagedSessions {
     };
   }
 
-  confirmOnlyHandoff(owner: string) {
+  pendingHandoffs(owner: string) {
     this.check();
-    const pending = [...this.sessions.values()].filter(
-      (session) => session.artifactOwner === owner && session.handoff,
-    );
-    if (pending.length > 1)
-      throw new Error(
-        "More than one browser handoff is paused. Use browser-resume <sessionId> <handoffId> to confirm the intended session.",
-      );
-    const handoff = pending[0]?.handoff;
-    if (handoff)
-      return this.confirmHandoff(handoff.target.sessionId, handoff.id, owner);
+    const handoffs = new Map<string, string>();
+    for (const session of this.sessions.values()) {
+      if (session.artifactOwner === owner && session.handoff)
+        handoffs.set(session.id, session.handoff.id);
+    }
+    return handoffs;
   }
 
   confirmHandoff(sessionId: string, handoffId: string, owner: string) {
