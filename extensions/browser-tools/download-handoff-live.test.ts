@@ -19,11 +19,15 @@ test(
     const priorGate = new Promise<void>((resolve) => {
       releasePrior = resolve;
     });
+    let requestArrived!: () => void, releaseDelayed!: () => void;
+    const delayedRequest = new Promise<void>((resolve) => {
+      requestArrived = resolve;
+    });
     const server = createServer((request, response) => {
       if (request.url === "/") {
         response.setHeader("content-type", "text/html");
         response.end(
-          `<a id="prior" href="/prior">Prior</a><a id="human" href="/human">Human</a><a id="after" href="/after">After</a>`,
+          `<a id="prior" href="/prior">Prior</a><a id="human" href="/human">Human</a><a id="delayed" href="/delayed">Delayed</a>`,
         );
         return;
       }
@@ -36,7 +40,12 @@ test(
         response.end("prior-bytes");
         return;
       }
-      response.end(request.url === "/human" ? "human-private" : "after-bytes");
+      if (request.url === "/delayed") {
+        releaseDelayed = () => response.end("delayed-human-private");
+        requestArrived();
+        return;
+      }
+      response.end("human-private");
     });
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve),
@@ -108,6 +117,10 @@ test(
         "complete",
       );
       assert.deepEqual(captured, ["prior-bytes"]);
+      await page
+        .locator("#delayed")
+        .evaluate((link: HTMLAnchorElement) => link.click());
+      await delayedRequest;
       const resumed = sessions.confirmHandoff(
         target.sessionId,
         handoff.handoffId!,
@@ -118,8 +131,8 @@ test(
         inFlightBefore: 1,
         captureRestored: false,
       });
-      const afterStart = page.waitForEvent("download");
-      await page.locator("#after").click();
+      const afterStart = page.waitForEvent("download", { timeout: 5000 });
+      releaseDelayed();
       const after = await afterStart;
       assert.equal(await after.failure(), null);
       assert.equal(downloads.list(target.sessionId).length, 1);

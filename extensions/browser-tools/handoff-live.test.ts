@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { chromium, type Browser } from "playwright";
 import { ManagedSessions } from "./sessions.ts";
 import { createManagedBrowserExtension } from "./registration.ts";
+import { BrowserDiagnostics } from "./diagnostics.ts";
 
 test(
   "visible login handoff stays paused until the agent resumes after user input",
@@ -15,7 +16,9 @@ test(
   },
   async () => {
     let browser!: Browser;
+    const diagnostics = new BrowserDiagnostics();
     const sessions = new ManagedSessions({
+      diagnostics,
       launch: async ({ headless }) => {
         browser = await chromium.launch({ headless });
         return browser;
@@ -81,6 +84,7 @@ test(
       const page = browser.contexts()[0].pages()[0];
       await page.locator("#code").fill("123456");
       await page.getByRole("button", { name: "Sign in" }).click();
+      await page.evaluate(() => console.log("human-mfa-secret"));
       assert.equal(
         sessions.handoffStatus(target.sessionId, "owner").status,
         "awaiting_human",
@@ -111,6 +115,10 @@ test(
         );
       const content = await sessions.content(target, undefined, "owner");
       assert.match(content.html, /data-done="yes"/);
+      await page.evaluate(() => console.log("after-resume"));
+      const history = JSON.stringify(diagnostics.read(target));
+      assert.doesNotMatch(history, /human-mfa-secret/);
+      assert.match(history, /after-resume/);
     } finally {
       await handlers.get("session_shutdown")?.();
     }

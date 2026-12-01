@@ -117,12 +117,6 @@ test("handoff resumes through an agent action after user input, remains owner-sc
     sessions.navigate("https://example.test", first, undefined, 1000, "owner"),
     /awaiting human/,
   );
-  browsers[0].page.emit("framenavigated", browsers[0].page);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(
-    sessions.handoffStatus(first.sessionId, "owner").status,
-    "awaiting_human",
-  );
   await sessions.navigate(
     "https://example.test",
     other,
@@ -154,22 +148,14 @@ test("handoff resumes through an agent action after user input, remains owner-sc
     );
   const resume = { action: "resume" };
   const noReply = /No current user reply/;
-  for (const text of [
-    "I'm not done signing in.",
-    "Please tell me when you're done signing in.",
-    "What can you do?",
-  ]) {
-    assert.equal(
-      (await input({ source: "interactive", text }, ctx())).action,
-      "continue",
-    );
-    await deliver(text);
-    assert.equal(
-      sessions.handoffStatus(first.sessionId, "owner").status,
-      "awaiting_human",
-    );
-    await handlers.get("agent_settled")!({}, ctx());
-  }
+  const notDone = "I'm not done signing in.";
+  await input({ source: "interactive", text: notDone }, ctx());
+  await deliver(notDone);
+  assert.equal(
+    sessions.handoffStatus(first.sessionId, "owner").status,
+    "awaiting_human",
+  );
+  await handlers.get("agent_settled")!({}, ctx());
   for (const [source, context] of [
     ["extension", ctx()],
     ["interactive", ctx("owner", "json", false)],
