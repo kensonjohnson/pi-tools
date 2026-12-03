@@ -88,7 +88,7 @@ Settings include `autoInstall`, diagnostic history limits, startup and navigatio
 
 Replaces Pi's default footer with context usage and last/average response tokens per second. TPS is measured from each assistant response's stream start to finish and therefore excludes time spent executing tools; the average is weighted by response tokens and stream duration.
 
-If you happen to be using a codex subscription, enable **Custom Stats Footer → codexQuota.enabled** in `/pi-tools` to see your remaining weekly quota. This uses your existing `openai-codex` ChatGPT subscription login, refreshes every five minutes, and stores its settings in the shared `~/.pi/agent/pi-tools.json` file.
+To see your remaining weekly Codex quota, enable **Custom Stats Footer → codexQuota.enabled** in `/pi-tools`. The footer refreshes every five minutes by default. If you use the newer `openai` ChatGPT login for your model, also run `/login openai-codex` with the same ChatGPT account. The [new login does not expose weekly quota](https://github.com/openai/codex/issues/54219). The footer reads the separate Codex login regardless of which model you use. Run `/reload` to refresh it immediately.
 
 The quota source is an undocumented ChatGPT endpoint, so the feature is best-effort. Access tokens and account identifiers are used only in memory and are never written or displayed by the extension.
 
