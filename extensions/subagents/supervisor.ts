@@ -19,6 +19,7 @@ import {
   type AgentSession,
   type AgentSessionEvent,
 } from "@earendil-works/pi-coding-agent";
+import * as piSdk from "@earendil-works/pi-coding-agent";
 import type { SubagentLaunchPolicy } from "./launch-policy.ts";
 import type { SubagentWorkstreamKind } from "./settings.ts";
 
@@ -112,7 +113,8 @@ export type WorkerSession = Pick<
   | "followUp"
   | "abort"
   | "dispose"
->;
+> &
+  Partial<Pick<AgentSession, "extensionRunner">>;
 
 export type WorkerSessionFactoryOptions = {
   cwd: string;
@@ -180,6 +182,15 @@ export async function createPiWorkerSession(
     cwd: options.cwd,
     agentDir,
     settingsManager,
+    // Use Pi's built-in names so workers honor the same settings and replacements.
+    // Older SDKs run extension hooks but do not supply these factories.
+    extensionFactories: [
+      { name: "codemode", factory: piSdk.createCodemodeExtension?.() },
+      { name: "tool-search", factory: piSdk.createToolSearchExtension?.() },
+      { name: "mcp", factory: piSdk.createMcpExtension?.() },
+    ].flatMap(({ name, factory }) =>
+      factory ? [{ name, factory, builtin: true, replaceable: true }] : [],
+    ),
     appendSystemPromptOverride: (base) => [...base, options.roleContract],
   });
   await resourceLoader.reload();
@@ -198,6 +209,7 @@ export async function createPiWorkerSession(
       : SessionManager.create(options.cwd, options.sessionDirectory),
     settingsManager,
   });
+  await session.bindExtensions({});
   return session;
 }
 
@@ -639,9 +651,16 @@ export class WorkstreamSupervisor {
       } catch {
         // Disposal still releases the in-process worker resource.
       }
-      session.dispose();
-      this.sessions.delete(id);
-      this.activeWorkstreams.delete(id);
+      try {
+        await session.extensionRunner?.emit({
+          type: "session_shutdown",
+          reason: "quit",
+        });
+      } finally {
+        session.dispose();
+        this.sessions.delete(id);
+        this.activeWorkstreams.delete(id);
+      }
     }
     return paused;
   }

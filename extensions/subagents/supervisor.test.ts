@@ -18,6 +18,13 @@ class FakeWorkerSession {
   readonly followUps: string[] = [];
   aborts = 0;
   disposed = false;
+  shutdownEvents: string[] = [];
+  extensionRunner = {
+    emit: async (event: { type: string; reason: string }) => {
+      assert.equal(this.disposed, false);
+      this.shutdownEvents.push(`${event.type}:${event.reason}`);
+    },
+  };
   private listeners: Array<(event: AgentSessionEvent) => void> = [];
   private runs: Array<{ resolve: () => void; reject: (error: Error) => void }> =
     [];
@@ -1081,7 +1088,7 @@ test("recovers and reopens interrupted persisted worker sessions only after expl
   });
 });
 
-test("shutdown records paused recovery metadata then aborts and disposes live workers", async () => {
+test("shutdown pauses and aborts workers, then shuts down extensions before disposing", async () => {
   await withSupervisor(async ({ supervisor, sessions }) => {
     const workstream = await supervisor.launch({
       kind: "task",
@@ -1100,6 +1107,7 @@ test("shutdown records paused recovery metadata then aborts and disposes live wo
       "Pi session ended; explicit resume is required.",
     );
     assert.equal(sessions[0].aborts, 1);
+    assert.deepEqual(sessions[0].shutdownEvents, ["session_shutdown:quit"]);
     assert.equal(sessions[0].disposed, true);
   });
 });
